@@ -13,7 +13,7 @@ docs/*.toc
 docs/*.out
 
 .env
-
+/[Bb]uild/
 backEnd/__pycache__/
 *.pyc
 

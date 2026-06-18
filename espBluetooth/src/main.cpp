@@ -3,6 +3,8 @@
 #include "BluetoothSerial.h"
 #include <Wire.h>
 #include "Adafruit_VL53L0X.h"
+#include "soc/soc.h"           // Disable brownout problems
+#include "soc/rtc_cntl_reg.h"  // Disable brownout problems
 
 // Define ESP32-CAM AI-Thinker Pin Model
 #define PWDN_GPIO_NUM     32
@@ -39,6 +41,16 @@ BluetoothSerial SerialBT;
 
 // VL53L0X Sensor object
 Adafruit_VL53L0X lox = Adafruit_VL53L0X();
+bool sensorInitialized = false;
+
+// Callback de Eventos de Bluetooth
+void btCallback(esp_spp_cb_event_t event, esp_spp_cb_param_t *param) {
+  if (event == ESP_SPP_SRV_OPEN_EVT) {
+    Serial.println("¡Cliente Bluetooth Conectado!");
+  } else if (event == ESP_SPP_CLOSE_EVT) {
+    Serial.println("Cliente Bluetooth Desconectado.");
+  }
+}
 
 // Camera initialization function
 bool initCamera() {
@@ -57,8 +69,8 @@ bool initCamera() {
   config.pin_pclk = PCLK_GPIO_NUM;
   config.pin_vsync = VSYNC_GPIO_NUM;
   config.pin_href = HREF_GPIO_NUM;
-  config.pin_sscb_sda = SIOD_GPIO_NUM;
-  config.pin_sscb_scl = SIOC_GPIO_NUM;
+  config.pin_sccb_sda = SIOD_GPIO_NUM;
+  config.pin_sccb_scl = SIOC_GPIO_NUM;
   config.pin_pwdn = PWDN_GPIO_NUM;
   config.pin_reset = RESET_GPIO_NUM;
   config.xclk_freq_hz = 20000000;
@@ -86,6 +98,10 @@ bool initCamera() {
 
 // Function to take a photo and send it via Bluetooth
 void captureAndSendPhoto() {
+  if (!SerialBT.hasClient()) {
+    return; // No intentar tomar ni enviar foto si no hay cliente conectado para ahorrar energia
+  }
+
   Serial.println("Taking photo...");
   camera_fb_t * fb = esp_camera_fb_get();
   if (!fb) {
@@ -93,20 +109,16 @@ void captureAndSendPhoto() {
     return;
   }
 
-  if (SerialBT.hasClient()) {
-    // Send standard header for the image to distinguish it from sensor data
-    SerialBT.print("IMAGE_START:");
-    SerialBT.println(fb->len);
-    
-    // Write image bytes to Bluetooth Serial
-    SerialBT.write(fb->buf, fb->len);
-    
-    // Send trailing marker
-    SerialBT.println("IMAGE_END");
-    Serial.printf("Photo sent successfully. Size: %d bytes\n", fb->len);
-  } else {
-    Serial.println("No Bluetooth client connected. Photo not sent.");
-  }
+  // Send standard header for the image to distinguish it from sensor data
+  SerialBT.print("IMAGE_START:");
+  SerialBT.println(fb->len);
+  
+  // Write image bytes to Bluetooth Serial
+  SerialBT.write(fb->buf, fb->len);
+  
+  // Send trailing marker
+  SerialBT.println("IMAGE_END");
+  Serial.printf("Photo sent successfully. Size: %d bytes\n", fb->len);
 
   // Return the frame buffer back to the driver
   esp_camera_fb_return(fb);
@@ -114,29 +126,38 @@ void captureAndSendPhoto() {
 
 // Function to read sensor and send data via Bluetooth
 void readAndSendSensor() {
+  if (!SerialBT.hasClient() || !sensorInitialized) return;
+
   VL53L0X_RangingMeasurementData_t measure;
   lox.rangingTest(&measure, false);
 
   if (measure.RangeStatus != 4) { // Phase out of range status
     int distance = measure.RangeMilliMeter;
-    Serial.print("Distance (mm): ");
-    Serial.println(distance);
+    
+    // Imprimir solo de vez en cuando en serial para no saturarlo
+    static int printCount = 0;
+    if (printCount++ % 10 == 0) {
+      Serial.print("Distance (mm): ");
+      Serial.println(distance);
+    }
 
-    if (SerialBT.hasClient()) {
-      SerialBT.print("VL53L0X:");
-      SerialBT.println(distance);
-    }
+    SerialBT.print("VL53L0X:");
+    SerialBT.println(distance);
   } else {
-    Serial.println("Sensor out of range");
-    if (SerialBT.hasClient()) {
-      SerialBT.println("VL53L0X:OUT_OF_RANGE");
-    }
+    SerialBT.println("VL53L0X:OUT_OF_RANGE");
   }
 }
 
 void setup() {
+  // Desactivar el detector de caida de voltaje (Brownout)
+  // MUY IMPORTANTE EN ESP32-CAM al encender Bluetooth y Camara juntos
+  WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0); 
+
   Serial.begin(115200);
   Serial.println("Initializing system...");
+
+  // Configurar y registrar el evento de Bluetooth antes de iniciarlo
+  SerialBT.register_callback(btCallback);
 
   // Initialize Bluetooth
   if (!SerialBT.begin("ESP32CAM-VIA")) {
@@ -156,6 +177,7 @@ void setup() {
   Wire.begin(I2C_SDA, I2C_SCL);
   if (lox.begin()) {
     Serial.println("VL53L0X sensor initialized successfully.");
+    sensorInitialized = true;
   } else {
     Serial.println("VL53L0X initialization FAILED.");
   }

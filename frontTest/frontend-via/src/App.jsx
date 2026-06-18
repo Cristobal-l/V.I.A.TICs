@@ -17,7 +17,7 @@ function App() {
     const fetchLatestData = async () => {
       try {
         // ⚠️ REEMPLAZAR con la URL de tu Vercel (ej: 'https://tu-backend.vercel.app/latest-info')
-        const response = await fetch('http://localhost:5001/latest-info');
+        const response = await fetch('http://192.168.100.12:5001/latest-info');
         const data = await response.json();
 
         // Si el timestamp es nuevo, actualizamos los datos en pantalla
@@ -26,7 +26,7 @@ function App() {
           
           // Construimos la URL de la imagen (evitando la caché con el parámetro t)
           // ⚠️ REEMPLAZAR 'localhost:5001' por tu URL de Vercel cuando lo suban
-          setImageSrc(`http://localhost:5001/latest-image?t=${data.timestamp}`);
+          setImageSrc(`http://192.168.100.12:5001/latest-image?t=${data.timestamp}`);
           setLastUpdate(data.timestamp);
         }
       } catch (error) {
